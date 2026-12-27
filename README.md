@@ -25,7 +25,9 @@ The workflow at `.github/workflows/ci.yml` runs automatically on every push and 
 1. Installs the Python dependencies and runs pytest with coverage.
 2. Uploads the JUnit and coverage reports as workflow artifacts.
 3. Scans the checked-out Git history for secrets with Gitleaks.
-4. Builds the Docker image after tests and the secret scan pass. The CI workflow does not publish the image.
+4. Builds the Docker image after tests and the secret scan pass. Pull requests build without publishing; pushes to `main` publish tags to GitHub Container Registry (GHCR).
+
+The published image is `ghcr.io/anil-yadav92/intelligent-devsecops-platform`, tagged with the commit SHA, branch name, and `latest` on `main`. GitHub Actions uses the repository's `GITHUB_TOKEN`; no registry password is stored in the repository.
 
 To run it on GitHub:
 
@@ -37,7 +39,7 @@ To run it on GitHub:
    git config --global user.email "your-github-email@example.com"
    ```
 
-3. Stage the project source (this deliberately excludes unrelated files such as `anil.zip`):
+3. Stage the project source and configuration files:
 
    ```powershell
    git add .github app docs kubernetes monitoring scripts security terraform tests .dockerignore .env.example .gitignore Dockerfile README.md docker-compose.yml pytest.ini requirements.txt
@@ -52,9 +54,9 @@ To run it on GitHub:
    git push -u origin main
    ```
 
-5. Open the repository's **Actions** tab. The `DevSecOps CI` workflow should start. Open that run to show test, secret-scan, and Docker-build results. Download `pytest-reports` to inspect test and coverage reports.
+5. Open the repository's **Actions** tab. The `DevSecOps CI` workflow should start. Open that run to show test, secret-scan, and Docker build/publish results. Download `pytest-reports` to inspect test and coverage reports. Confirm the image under the repository owner's **Packages** list.
 
-GitHub authentication is handled by Git Credential Manager when prompted. Never put a password or token directly in a command or source file. The workflow has not run on GitHub until the code is pushed to a repository.
+GitHub authentication is handled by Git Credential Manager when prompted. Never put a password or token directly in a command or source file. A workflow run can be verified from the repository's **Actions** tab after pushing.
 
 ## Run Locally
 
@@ -121,7 +123,7 @@ After a Kubernetes deployment exists, this command asks Kubernetes to restore th
 
 ## CI/CD
 
-The GitHub Actions CI workflow runs tests, Gitleaks, and a Docker image build on pushes and pull requests. It does not publish an image or deploy the application. The separate Trivy workflow is manual/scheduled and has not been verified on GitHub. No CI workflow run can be claimed until the repository is pushed and the Actions run succeeds. Do not commit AWS credentials or application secrets.
+The GitHub Actions CI workflow runs tests and Gitleaks on pushes and pull requests. It builds a Docker image for both, but publishes to GHCR only on pushes to `main`. It does not deploy the application. The separate Trivy workflow is manual/scheduled and has not been verified on GitHub. Do not commit AWS credentials or application secrets.
 
 ## AWS/Terraform
 

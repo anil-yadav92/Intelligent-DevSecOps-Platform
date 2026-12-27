@@ -11,6 +11,9 @@ def app():
         "SECRET_KEY": "test-secret",
     })
     yield application
+    with application.app_context():
+        db.session.remove()
+        db.engine.dispose()
 
 
 @pytest.fixture()
@@ -36,6 +39,31 @@ def test_health_endpoint(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.get_json()["status"] == "healthy"
+
+
+def test_configured_log_file_records_application_events(tmp_path, monkeypatch):
+    log_file = tmp_path / "logs" / "app.log"
+    monkeypatch.setenv("APP_LOG_FILE", str(log_file))
+    application = create_app({
+        "TESTING": True,
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+        "SECRET_KEY": "test-secret",
+    })
+    handler = next(
+        handler
+        for handler in application.logger.handlers
+        if getattr(handler, "baseFilename", None) == str(log_file)
+    )
+    try:
+        application.test_client().get("/health")
+        handler.flush()
+        assert "health_check" in log_file.read_text(encoding="utf-8")
+    finally:
+        application.logger.removeHandler(handler)
+        handler.close()
+        with application.app_context():
+            db.session.remove()
+            db.engine.dispose()
 
 
 def test_readiness_endpoint(client):
@@ -73,16 +101,24 @@ def test_sqlite_records_survive_app_restart(tmp_path):
         "SECRET_KEY": "test-secret",
     }
     first_app = create_app(config)
-    response = first_app.test_client().post(
-        "/api/deployments",
-        json={"version": "persisted-version", "environment": "test"},
-    )
-    assert response.status_code == 201
+    second_app = None
+    try:
+        response = first_app.test_client().post(
+            "/api/deployments",
+            json={"version": "persisted-version", "environment": "test"},
+        )
+        assert response.status_code == 201
 
-    second_app = create_app(config)
-    status = second_app.test_client().get("/api/status").get_json()
-    assert status["deployments"][0]["version"] == "persisted-version"
-    assert database_file.exists()
+        second_app = create_app(config)
+        status = second_app.test_client().get("/api/status").get_json()
+        assert status["deployments"][0]["version"] == "persisted-version"
+        assert database_file.exists()
+    finally:
+        for application in (first_app, second_app):
+            if application is not None:
+                with application.app_context():
+                    db.session.remove()
+                    db.engine.dispose()
 
 
 def test_create_deployment_requires_version(client):

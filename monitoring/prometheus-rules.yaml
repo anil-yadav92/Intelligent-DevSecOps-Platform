@@ -1,30 +1,24 @@
-apiVersion: monitoring.coreos.com/v1
-kind: PrometheusRule
-metadata:
-  name: devsecops-alerts
-  namespace: devsecops
-spec:
-  groups:
-    - name: devsecops.rules
-      rules:
-        - alert: ApplicationDown
-          expr: up{job="devsecops-app"} == 0
-          for: 1m
-          labels:
-            severity: critical
-          annotations:
-            summary: "DevSecOps application is unavailable"
-        - alert: HighCpuUsage
-          expr: rate(container_cpu_usage_seconds_total{namespace="devsecops"}[5m]) > 0.7
-          for: 5m
-          labels:
-            severity: warning
-          annotations:
-            summary: "Container CPU usage is above 70 percent"
-        - alert: HighMemoryUsage
-          expr: container_memory_working_set_bytes{namespace="devsecops"} / container_spec_memory_limit_bytes{namespace="devsecops"} > 0.8
-          for: 5m
-          labels:
-            severity: warning
-          annotations:
-            summary: "Container memory usage is above 80 percent"
+groups:
+  - name: devsecops.application
+    rules:
+      - alert: ApplicationDown
+        expr: up{job="devsecops-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: DevSecOps application is unavailable
+      - alert: HighServerErrorRate
+        expr: sum(rate(app_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(app_http_requests_total[5m])), 0.001) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Application server error rate exceeded 5 percent
+      - alert: HighP95Latency
+        expr: histogram_quantile(0.95, sum by (le) (rate(app_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Application p95 request latency exceeded one second

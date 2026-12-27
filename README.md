@@ -8,7 +8,7 @@ An academic DevSecOps prototype. The Flask app, SQLite APIs, automated tests, an
 - `tests/` — Pytest unit and API tests
 - `kubernetes/` — namespace, deployment, service, HPA, ConfigMap, and Secret
 - `terraform/` — AWS VPC and EKS Infrastructure as Code
-- `monitoring/` — Prometheus configuration, rules, and Grafana dashboard
+- `monitoring/` — Prometheus, Grafana, Loki, and Alloy local observability
 - `security/` — Gitleaks and SonarQube configuration
 - `docs/` — report and test plan
 - `scripts/` — Windows setup, run, deployment, and rollback commands
@@ -16,7 +16,7 @@ An academic DevSecOps prototype. The Flask app, SQLite APIs, automated tests, an
 
 ## Verified Application Results
 
-Latest local pytest result: **12 tests passed** with **89% statement coverage**.
+Latest local pytest result: **13 tests passed** with **87% statement coverage**.
 
 ## GitHub Actions CI
 
@@ -26,37 +26,12 @@ The workflow at `.github/workflows/ci.yml` runs automatically on every push and 
 2. Uploads the JUnit and coverage reports as workflow artifacts.
 3. Scans the checked-out Git history for secrets with Gitleaks.
 4. Builds the Docker image after tests and the secret scan pass. Pull requests build without publishing; pushes to `main` publish tags to GitHub Container Registry (GHCR).
+5. Scans the built image with Trivy and blocks publishing when fixed HIGH or CRITICAL vulnerabilities remain.
+6. Runs SonarQube Cloud analysis when `SONAR_ORGANIZATION` (repository variable) and `SONAR_TOKEN` (repository secret) are configured.
 
-The published image is `ghcr.io/anil-yadav92/intelligent-devsecops-platform`, tagged with the commit SHA, branch name, and `latest` on `main`. GitHub Actions uses the repository's `GITHUB_TOKEN`; no registry password is stored in the repository.
+The GitHub repository is [anil-yadav92/Intelligent-DevSecOps-Platform](https://github.com/anil-yadav92/Intelligent-DevSecOps-Platform). The published image is `ghcr.io/anil-yadav92/intelligent-devsecops-platform`, tagged with the commit SHA, branch name, and `latest` on `main`. GitHub Actions uses the repository's `GITHUB_TOKEN`; no registry password is stored in the repository.
 
-To run it on GitHub:
-
-1. Create an empty repository on GitHub. Do not add a README or other starter files.
-2. In PowerShell, from this project folder, configure your Git identity if needed:
-
-   ```powershell
-   git config --global user.name "Your Name"
-   git config --global user.email "your-github-email@example.com"
-   ```
-
-3. Stage the project source and configuration files:
-
-   ```powershell
-   git add .github app docs kubernetes monitoring scripts security terraform tests .dockerignore .env.example .gitignore Dockerfile README.md docker-compose.yml pytest.ini requirements.txt
-   git commit -m "Add DevSecOps platform and CI workflow"
-   ```
-
-4. Replace `OWNER` and `REPOSITORY` with your GitHub account/repository:
-
-   ```powershell
-   git remote add origin https://github.com/OWNER/REPOSITORY.git
-   git branch -M main
-   git push -u origin main
-   ```
-
-5. Open the repository's **Actions** tab. The `DevSecOps CI` workflow should start. Open that run to show test, secret-scan, and Docker build/publish results. Download `pytest-reports` to inspect test and coverage reports. Confirm the image under the repository owner's **Packages** list.
-
-GitHub authentication is handled by Git Credential Manager when prompted. Never put a password or token directly in a command or source file. A workflow run can be verified from the repository's **Actions** tab after pushing.
+Open the repository's **Actions** tab to show test, secret-scan, Trivy, and Docker build/publish results. Download `pytest-reports` to inspect test and coverage reports. To enable SonarQube Cloud, create the project with key `intelligent-devsecops-platform`, add its organization key as the `SONAR_ORGANIZATION` repository variable, and add the generated token as the `SONAR_TOKEN` Actions secret. SonarQube remains optional until those settings are configured.
 
 ## Run Locally
 
@@ -66,7 +41,7 @@ Open PowerShell in the project directory:
 py -3.10 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m pytest -q
 python -m app.app
 ```
@@ -82,7 +57,7 @@ Open:
 
 ## Run with Docker
 
-The Docker build is verified to be executable. Use Docker Desktop and PowerShell:
+Use Docker Desktop and PowerShell:
 
 ```powershell
 $env:PATH = "C:\Program Files\Docker\Docker\resources\bin;" + $env:PATH
@@ -95,39 +70,66 @@ Stop it with:
 docker compose down
 ```
 
+### Local monitoring stack
+
+Start the app with Prometheus, Grafana, Loki, and Grafana Alloy:
+
+```powershell
+docker compose --profile monitoring up --build -d
+```
+
+Open Prometheus at http://127.0.0.1:9090 and Grafana at http://127.0.0.1:3000. Grafana's local demo login is `admin` / `devsecops-local-only`; change it before exposing the stack beyond your own machine. The `DevSecOps` dashboard is provisioned automatically. Alloy reads application logs from the shared Docker volume and forwards them to Loki without mounting the Docker socket.
+
+Loki is a log-storage API, not a website: `http://127.0.0.1:3100/` returning **404** is expected. Check its health at http://127.0.0.1:3100/ready and browse logs in Grafana's **DevSecOps** dashboard or **Explore → Loki**.
+
+Stop the stack with `docker compose --profile monitoring down`. Named database, logs, and Grafana data volumes are retained.
+
 ## Run with Kubernetes
 
-Install Minikube and Kubectl, then run:
+The Kubernetes deployment uses PostgreSQL with a persistent volume so scaling the Flask pods does not split data across separate SQLite files. The checked-in Kubernetes Secret contains **local demo credentials only**; replace them before using a shared or production cluster. Build and load the app image locally, then install the manifests:
 
 ```powershell
 minikube start --driver=docker
+docker build -t ghcr.io/anil-yadav92/intelligent-devsecops-platform:latest .
+minikube image load ghcr.io/anil-yadav92/intelligent-devsecops-platform:latest
 kubectl apply -f kubernetes\namespace.yaml
 kubectl apply -f kubernetes\configmap.yaml
 kubectl apply -f kubernetes\secret.yaml
+kubectl apply -f kubernetes\postgres.yaml
+kubectl rollout status statefulset/postgres -n devsecops --timeout=180s
 kubectl apply -f kubernetes\deployment.yaml
 kubectl apply -f kubernetes\service.yaml
+minikube addons enable metrics-server
 kubectl apply -f kubernetes\hpa.yaml
 kubectl rollout status deployment/devsecops-app -n devsecops
 minikube service devsecops-service -n devsecops
 ```
 
-Replace `CHANGE_ME` in `kubernetes/deployment.yaml` with a real GHCR image name before deployment.
+Inspect pod and autoscaling status with `kubectl get pods,hpa -n devsecops`. HPA scaling requires the metrics-server addon and sufficient cluster resources.
 
 ## Kubernetes Rollback
 
-After a Kubernetes deployment exists, this command asks Kubernetes to restore the previous rollout revision. It is a manual command, not an automatic application health-triggered rollback:
+The deployment script waits for the rollout to become healthy. If it times out, it restores the previous revision and records an `automatic_rollback` event in the recovery history. A failed rollout still exits with an error, even when recovery succeeds. A first deployment has no previous revision to restore.
+
+```powershell
+.\scripts\deploy.ps1
+```
+
+To manually restore a previous revision:
 
 ```powershell
 .\scripts\rollback.ps1
 ```
 
+The manual rollback script also records a `manual_rollback` event after the restored revision becomes healthy.
+
 ## CI/CD
 
-The GitHub Actions CI workflow runs tests and Gitleaks on pushes and pull requests. It builds a Docker image for both, but publishes to GHCR only on pushes to `main`. It does not deploy the application. The separate Trivy workflow is manual/scheduled and has not been verified on GitHub. Do not commit AWS credentials or application secrets.
+The GitHub Actions workflow runs tests and security checks on pushes and pull requests, then publishes a Trivy-clean container to GHCR on pushes to `main`. It does not automatically deploy to Kubernetes because no cluster credentials or deployment target are configured. To deploy to a configured cluster, run `.\scripts\deploy.ps1` (or pass an image tag); an unhealthy rollout triggers an automatic rollback and recovery-history event.
 
 ## AWS/Terraform
 
-The Terraform files define a billable AWS EKS environment. They have not been applied.
+Terraform formatting and validation have passed. The Terraform files define a billable AWS EKS environment and have **not** been applied. Plan/apply only after reviewing the estimated costs and explicitly approving AWS resource creation.
 
 ```powershell
 terraform -chdir=terraform init
@@ -144,7 +146,7 @@ terraform -chdir=terraform destroy -var-file=development.tfvars.example
 
 ## Security
 
-- Gitleaks scans Git history and source for secrets.
-- Trivy scans the built container.
-- SonarQube receives source and coverage information.
-- Security thresholds must be reviewed before allowing production deployment.
+- Gitleaks scans Git history and source for secrets; Trivy blocks GHCR publishing on fixed HIGH or CRITICAL image findings.
+- SonarQube Cloud is optional and runs only after repository settings and secret are configured.
+- The Kubernetes secret is a local demo template, not a production secret. Replace it with credentials managed outside source control before sharing/deploying.
+- Terraform/AWS deployment is not included in local verification because it creates billable cloud resources.

@@ -53,10 +53,27 @@ def create_app(config=None):
         app.config.update(config)
 
     app.logger.setLevel(logging.INFO)
+    log_file = os.getenv("APP_LOG_FILE")
+    if log_file and not any(
+        isinstance(handler, logging.FileHandler)
+        and handler.baseFilename == os.path.abspath(log_file)
+        for handler in app.logger.handlers
+    ):
+        log_directory = os.path.dirname(log_file)
+        if log_directory:
+            os.makedirs(log_directory, exist_ok=True)
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        app.logger.addHandler(file_handler)
     db.init_app(app)
 
     with app.app_context():
-        db.create_all()
+        if db.engine.dialect.name == "postgresql":
+            with db.engine.begin() as connection:
+                connection.execute(db.text("SELECT pg_advisory_xact_lock(734928102364)"))
+                db.metadata.create_all(bind=connection)
+        else:
+            db.create_all()
     APP_READY.set(1)
     APP_AVAILABILITY.set(1)
 

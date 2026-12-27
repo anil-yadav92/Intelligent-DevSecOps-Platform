@@ -21,24 +21,45 @@ spec:
       labels:
         app: devsecops-app
     spec:
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:17.4-alpine
+          command:
+            - sh
+            - -c
+            - until pg_isready -h postgres -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do sleep 2; done
+          envFrom:
+            - secretRef:
+                name: devsecops-secret
+      terminationGracePeriodSeconds: 30
       containers:
         - name: devsecops-app
-          image: ghcr.io/CHANGE_ME/devsecops-platform:1.0.0
+          image: ghcr.io/anil-yadav92/intelligent-devsecops-platform:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 5000
-          envFrom:
-            - configMapRef:
-                name: devsecops-config
-            - secretRef:
-                name: devsecops-secret
           env:
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: devsecops-config
+                  key: APP_ENV
+            - name: APP_VERSION
+              valueFrom:
+                configMapKeyRef:
+                  name: devsecops-config
+                  key: APP_VERSION
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: devsecops-secret
+                  key: SECRET_KEY
             - name: DATABASE_URL
-              value: sqlite:////data/devsecops.db
-          volumeMounts:
-            - name: app-data
-              mountPath: /data
+              valueFrom:
+                secretKeyRef:
+                  name: devsecops-secret
+                  key: DATABASE_URL
           resources:
             requests:
               cpu: "100m"
@@ -60,6 +81,3 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 15
             failureThreshold: 3
-      volumes:
-        - name: app-data
-          emptyDir: {}

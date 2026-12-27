@@ -1,0 +1,10 @@
+title = "DevSecOps project Gitleaks configuration"
+
+[allowlist]
+description = "Local example placeholders"
+regexes = [
+  "replace-with-a-random-local-secret",
+  "replace-this-for-production-with-kubernetes-secret",
+  "local-development-only",
+  "test-secret"
+]

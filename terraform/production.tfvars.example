@@ -1,0 +1,5 @@
+aws_region         = "ap-south-1"
+environment        = "production"
+cluster_name       = "devsecops-production"
+node_instance_type = "t3.medium"
+node_desired_size  = 2

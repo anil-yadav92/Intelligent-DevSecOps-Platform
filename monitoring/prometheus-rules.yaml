@@ -1,0 +1,30 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: devsecops-alerts
+  namespace: devsecops
+spec:
+  groups:
+    - name: devsecops.rules
+      rules:
+        - alert: ApplicationDown
+          expr: up{job="devsecops-app"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "DevSecOps application is unavailable"
+        - alert: HighCpuUsage
+          expr: rate(container_cpu_usage_seconds_total{namespace="devsecops"}[5m]) > 0.7
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Container CPU usage is above 70 percent"
+        - alert: HighMemoryUsage
+          expr: container_memory_working_set_bytes{namespace="devsecops"} / container_spec_memory_limit_bytes{namespace="devsecops"} > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Container memory usage is above 80 percent"

@@ -1,0 +1,5 @@
+aws_region        = "ap-south-1"
+environment       = "development"
+cluster_name      = "devsecops-development"
+node_instance_type = "t3.small"
+node_desired_size = 1
